@@ -12,11 +12,14 @@
  * ```
  *
  * Flags:
- *   --target       arrow | socketio | both        (default both)
+ *   --target       arrow | socketio | soketi | both | all | a,b   (default both)
+ *                  `both` = arrow+socketio; `all` also runs soketi (install it
+ *                  separately — see README); or pass a comma-separated list.
  *   --scenario     connect | broadcast | all       (default all)
  *   --connections  N   connect-storm connections   (default 5000)
  *   --subscribers  N   broadcast subscribers        (default 500)
  *   --rounds       N   broadcast fan-out rounds     (default 50)
+ *   --messages     N   total fan-out messages; overrides --rounds (= N / subscribers)
  *   --port-base    N   first port to use            (default 4100)
  *
  * @packageDocumentation
@@ -25,15 +28,19 @@ import { fmt, table } from "./metrics.ts";
 import type { Target } from "./targets.ts";
 import { arrowTarget } from "./targets/arrow.ts";
 import { socketioTarget } from "./targets/socketio.ts";
+import { soketiTarget } from "./targets/soketi.ts";
 import { connectStorm, type ConnectStormResult } from "./scenarios/connect-storm.ts";
 import { broadcastLatency, type BroadcastLatencyResult } from "./scenarios/broadcast-latency.ts";
 
 interface Args {
-  target: "arrow" | "socketio" | "both";
+  /** Comma-separated names, or `both` (arrow+socketio) / `all` (adds soketi). */
+  target: string;
   scenario: "connect" | "broadcast" | "all";
   connections: number;
   subscribers: number;
   rounds: number;
+  /** Total fan-out messages; when set, overrides `rounds` (= messages / subscribers). */
+  messages: number | undefined;
   portBase: number;
 }
 
@@ -58,19 +65,41 @@ function parseArgs(argv: string[]): Args {
     return Number.isFinite(n) ? n : dflt;
   };
   return {
-    target: (map.get("target") as Args["target"]) ?? "both",
+    target: map.get("target") ?? "both",
     scenario: (map.get("scenario") as Args["scenario"]) ?? "all",
     connections: num("connections", 5000),
     subscribers: num("subscribers", 500),
     rounds: num("rounds", 50),
+    messages: map.has("messages") ? num("messages", NaN) : undefined,
     portBase: num("port-base", 4100),
   };
 }
 
-function selectedTargets(which: Args["target"]): Target[] {
-  if (which === "arrow") return [arrowTarget];
-  if (which === "socketio") return [socketioTarget];
-  return [arrowTarget, socketioTarget];
+const TARGETS_BY_NAME: Record<string, Target> = {
+  arrow: arrowTarget,
+  socketio: socketioTarget,
+  soketi: soketiTarget,
+};
+
+/**
+ * Resolve the `--target` flag to a target list. Accepts the aliases `both`
+ * (arrow + socketio) and `all` (adds soketi), or a comma-separated list of names.
+ */
+function selectedTargets(which: string): Target[] {
+  if (which === "both") return [arrowTarget, socketioTarget];
+  if (which === "all") return [arrowTarget, socketioTarget, soketiTarget];
+  const targets: Target[] = [];
+  for (const name of which.split(",").map((s) => s.trim()).filter(Boolean)) {
+    const target = TARGETS_BY_NAME[name];
+    if (!target) {
+      console.error(
+        `Unknown target "${name}". Valid: ${Object.keys(TARGETS_BY_NAME).join(", ")}, both, all.`,
+      );
+      process.exit(1);
+    }
+    targets.push(target);
+  }
+  return targets;
 }
 
 function printConnectStorm(results: ConnectStormResult[]): void {
@@ -140,24 +169,43 @@ async function main(): Promise<void> {
     const results: ConnectStormResult[] = [];
     for (const target of targets) {
       process.stdout.write(`  running connect-storm × ${target.name} …\n`);
-      results.push(await connectStorm(target, { connections: args.connections, port: port++ }));
+      try {
+        results.push(await connectStorm(target, { connections: args.connections, port: port++ }));
+      } catch (err) {
+        console.error(`  ⚠ ${target.name} skipped: ${err instanceof Error ? err.message : err}`);
+      }
     }
-    printConnectStorm(results);
+    if (results.length > 0) printConnectStorm(results);
   }
 
   if (args.scenario === "broadcast" || args.scenario === "all") {
+    // If --messages is given, derive rounds so total ≈ messages; else use --rounds.
+    const rounds =
+      args.messages !== undefined
+        ? Math.max(1, Math.round(args.messages / args.subscribers))
+        : args.rounds;
+    if (args.messages !== undefined) {
+      console.log(
+        `  broadcast: ${args.messages} messages requested → ${rounds} rounds × ` +
+          `${args.subscribers} subscribers = ${rounds * args.subscribers} delivered`,
+      );
+    }
     const results: BroadcastLatencyResult[] = [];
     for (const target of targets) {
       process.stdout.write(`  running broadcast-latency × ${target.name} …\n`);
-      results.push(
-        await broadcastLatency(target, {
-          subscribers: args.subscribers,
-          rounds: args.rounds,
-          port: port++,
-        }),
-      );
+      try {
+        results.push(
+          await broadcastLatency(target, {
+            subscribers: args.subscribers,
+            rounds,
+            port: port++,
+          }),
+        );
+      } catch (err) {
+        console.error(`  ⚠ ${target.name} skipped: ${err instanceof Error ? err.message : err}`);
+      }
     }
-    printBroadcast(results);
+    if (results.length > 0) printBroadcast(results);
   }
 
   console.log("");
