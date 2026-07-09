@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    // Environment setup & latest features.
+    // DOM is included because @arrow-ws/shared is transport code that runs in
+    // both Bun and the browser; it uses Web Platform globals (TextDecoder) that
+    // live in the DOM lib, so the package typechecks standalone without
+    // depending on a consumer's Node/Bun ambient types.
+    "lib": ["ESNext", "DOM"],
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleDetection": "force",
+    "jsx": "react-jsx",
+    "allowJs": true,
+
+    // Bundler mode
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+
+    // Best practices
+    "strict": true,
+    "skipLibCheck": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+
+    // Some stricter flags (disabled by default)
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noPropertyAccessFromIndexSignature": false
+  }
+}

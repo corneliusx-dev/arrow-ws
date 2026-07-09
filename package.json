@@ -1,0 +1,19 @@
+{
+  "name": "arrow-ws",
+  "module": "index.ts",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "benchmarks"
+  ],
+  "private": true,
+  "scripts": {
+    "bench": "cd benchmarks && bun run src/run.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}
